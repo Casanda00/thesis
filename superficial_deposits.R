@@ -110,9 +110,13 @@ data <- data %>% mutate(superficial_deposits = recode(superficial_deposits,
 unique(data$superficial_deposits)
 table(data$superficial_deposits)
 #-------------------------------------------------------------------------------------------
+# SAVE A COPY OF THE TRANSLATED DATASET AS A CSV FILE
+new_data <- data
+write.csv(new_data, "translated_data", row.names = FALSE)
+#-------------------------------------------------------------------------------------------
 
 # CREATE A NEW DATASET WITH ONLY columns Point_type, dist2flightLine, surface_sediment, base_sediment, superficial_deposits
-deposits <- data %>%
+deposits <- new_data %>%
   select(Point_type, dist2flightLine, surface_sediment, base_sediment, superficial_deposits)
 head(deposits)
 
