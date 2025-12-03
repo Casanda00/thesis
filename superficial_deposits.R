@@ -100,10 +100,10 @@ length(unique(data$superficial_deposits))
 #-------------------------------------------------------------------------------------------
 # RECODE THE SUPERFICIAL DEPOSITS NAMES FROM FINNISH TO ENGLISH
 data <- data %>% mutate(superficial_deposits = recode(superficial_deposits,
-                                         "Jäätikköjokimuodostuma (harju, delta), hiekkavaltainen (HkM)" = "Glacial River Formation (esker, delta), sandy formation",
-                                         "Jäätikköjokimuodostuma (harju, delta), soravaltainen (SrM)" =   "Glacial River Formation (esker, delta), gravelly formation",
-                                         "Moreenikumpuja, pääaines hiekkamoreenia (KMrM)"  = "Moraine Hill, main component Sandy Till",
-                                         "Reunamuodostuma, pääaines hiekkamoreenia (RMrM)" = "Marginal Formation, main component Sandy Till"
+                                                      "Jäätikköjokimuodostuma (harju, delta), hiekkavaltainen (HkM)" = "Glacial River Formation (esker, delta), sandy formation",
+                                                      "Jäätikköjokimuodostuma (harju, delta), soravaltainen (SrM)" =   "Glacial River Formation (esker, delta), gravelly formation",
+                                                      "Moreenikumpuja, pääaines hiekkamoreenia (KMrM)"  = "Moraine Hill, main component Sandy Till",
+                                                      "Reunamuodostuma, pääaines hiekkamoreenia (RMrM)" = "Marginal Formation, main component Sandy Till"
 ))
 #-------------------------------------------------------------------------------------------
 # CONFIRM THE TRANSLATION
@@ -200,8 +200,3 @@ write.csv(base_sediment_summary, "base_sediment_summary.csv", row.names = FALSE)
 write.csv(superficial_deposits_summary, "superficial_deposits_summary.csv", row.names = FALSE)
 #-------------------------------------------------------------------------------------------
 # END OF THE SCRIPT
-
-# PUSH THE DATA (FINAL_1.CSV) AND THE SCRIPT (SUPERFICIAL_DEPOSITS.R) TO GITHUB REPOSITORY
-
-# git add superficial_deposits.R
-# git commit -m "Completed superficial deposits analysis and summary tables"
