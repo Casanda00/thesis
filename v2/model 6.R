@@ -1,0 +1,385 @@
+# ==============================================================================
+# Method 2: Point Level (Intra-road) Prediction (Model 6) -- FULL SCRIPT
+#
+# Model 6 corresponds to Method 2 version of "Model 2" (climate + wetness):
+#   FWD.avg ~ precip_sum1 (psum) + temp_sum1 (tsum) + dtw_0.5mean + (1 | Road_ID)
+#
+# Method 2 validation:
+#   - NEW_ID-LOOCV (Leave-One-Road-Point-Out; intra-road prediction)
+#   - Marginal (fixed-effect-only) predictions: level = 0
+#
+# Data note:
+#   - No CHM needed, so we use FIELD points only (Point_type == "field_data")
+#   - No soil needed, so sample size should match Method 1 Model 2 (unless filtering differs)
+#
+# Plot preferences:
+#   1) Residual plots WITHOUT whiskers
+#   2) Remove ALL plot texts; keep x/y labels only
+#   3) Greyscale only
+#   4) theme_bw default sizes
+# ==============================================================================
+
+# ==============================================================================
+# Step 1: Setup and Data Loading
+# ==============================================================================
+rm(list = ls())
+
+library(nlme)
+library(dplyr)
+library(ggplot2)
+
+dat <- read.csv("all10.csv")
+
+# ==============================================================================
+# Step 2: Feature Engineering (Road grouping)
+# ==============================================================================
+dat <- dat %>%
+  mutate(
+    NEW_ID_chr       = as.character(NEW_ID),
+    NEW_road_created = sub("\\..*$", "", NEW_ID_chr),
+    Road_ID          = as.factor(as.numeric(NEW_road_created))
+  )
+
+# ==============================================================================
+# Step 3: Filter Data for Method 2, Model 6 (FIELD ONLY)
+# ==============================================================================
+dat_model6 <- dat %>%
+  filter(
+    Point_type == "field_data",
+    !is.na(NEW_ID),
+    !is.na(Road_ID),
+    !is.na(FWD.avg),
+    !is.na(precip_sum1),
+    !is.na(temp_sum1),
+    !is.na(dtw_0.5mean)
+  ) %>%
+  droplevels()
+
+cat("\n===================== DATA SUMMARY (METHOD 2, FIELD ONLY) =====================\n")
+cat("N observations:", nrow(dat_model6), "\n")
+cat("N roads (Road_ID levels):", nlevels(dat_model6$Road_ID), "\n")
+cat("Avg obs/road:", round(nrow(dat_model6) / nlevels(dat_model6$Road_ID), 2), "\n")
+cat("Unique NEW_ID (road points):", dplyr::n_distinct(dat_model6$NEW_ID), "\n")
+cat("===========================================================================\n")
+
+# ==============================================================================
+# Step 4: Fit Mixed-Effects Model (Model 6)
+# ==============================================================================
+model_formula <- FWD.avg ~ precip_sum1 + temp_sum1 + dtw_0.5mean
+
+m6 <- lme(
+  fixed  = model_formula,
+  random = ~ 1 | Road_ID,
+  data   = dat_model6,
+  method = "REML"
+)
+
+cat("\nModel 6 Summary (REML):\n")
+print(summary(m6))
+
+m6_ml <- update(m6, method = "ML")
+
+# ==============================================================================
+# Step 5: Mixed-Model Evaluation Workflow (AIC/BIC, LRT, Variance, ICC, R²m/R²c)
+# ==============================================================================
+ic_tbl <- data.frame(
+  Model  = c("m6_REML", "m6_ML"),
+  AIC    = c(AIC(m6), AIC(m6_ml)),
+  BIC    = c(BIC(m6), BIC(m6_ml)),
+  logLik = c(as.numeric(logLik(m6)), as.numeric(logLik(m6_ml)))
+)
+
+cat("\nInformation Criteria:\n")
+print(ic_tbl)
+
+m0_ml_fixed_only <- gls(
+  model_formula,
+  data   = dat_model6,
+  method = "ML"
+)
+
+lrt_random <- anova(m0_ml_fixed_only, m6_ml)
+
+cat("\nLikelihood Ratio Test (Fixed-only GLS vs Mixed with random intercept; ML):\n")
+print(lrt_random)
+
+vc <- VarCorr(m6)
+road_var <- as.numeric(vc[1, "Variance"])
+res_var  <- as.numeric(vc[nrow(vc), "Variance"])
+icc <- road_var / (road_var + res_var)
+
+cat("\nVariance Components (REML):\n")
+cat("  Road_ID (random intercept) variance:", round(road_var, 4), "\n")
+cat("  Residual variance:", round(res_var, 4), "\n")
+cat("  ICC (Road-level):", round(icc, 4), "\n")
+
+fitted_fixed_only <- predict(m6, level = 0)
+var_fixed <- var(fitted_fixed_only, na.rm = TRUE)
+
+R2_marginal <- var_fixed / (var_fixed + road_var + res_var)
+R2_conditional <- (var_fixed + road_var) / (var_fixed + road_var + res_var)
+
+cat("\nExplained Variance (Nakagawa-style R² for LMM):\n")
+cat("  Var(fixed)   :", round(var_fixed, 4), "\n")
+cat("  Var(random)  :", round(road_var, 4), "\n")
+cat("  Var(residual):", round(res_var, 4), "\n")
+cat("  R²_marginal  :", round(R2_marginal, 3), "\n")
+cat("  R²_conditional:", round(R2_conditional, 3), "\n")
+
+# ==============================================================================
+# Step 6: Assumption Diagnostics (Model-based; In-sample)
+# ==============================================================================
+dat_model6 <- dat_model6 %>%
+  mutate(
+    Fitted_cond = fitted(m6),
+    Fitted_fix  = fitted_fixed_only,
+    Resid_raw   = resid(m6, type = "response"),
+    Resid_pear  = resid(m6, type = "pearson"),
+    Resid_norm  = resid(m6, type = "normalized")
+  )
+
+ranef_df <- ranef(m6)
+ranef_df$Road_ID <- rownames(ranef_df)
+colnames(ranef_df)[1] <- "u0_Road"
+
+strip_plot_text_xy_only <- function(p) {
+  p +
+    theme(
+      legend.position = "none",
+      plot.title      = element_blank(),
+      plot.subtitle   = element_blank(),
+      plot.caption    = element_blank()
+    )
+}
+
+p_assump1 <- ggplot(dat_model6, aes(x = Fitted_cond, y = Resid_norm)) +
+  geom_hline(yintercept = 0, linewidth = 1, color = "grey20") +
+  geom_point(alpha = 0.55, size = 2, color = "grey50") +
+  geom_smooth(method = "loess", se = FALSE, linetype = "dashed", color = "grey20") +
+  xlab(expression("Conditional fitted FWD (MN/" * m^2 * ")")) +
+  ylab("Normalized residuals") +
+  theme_bw(base_size = 14)
+p_assump1 <- strip_plot_text_xy_only(p_assump1)
+
+p_assump2 <- ggplot(dat_model6, aes(sample = Resid_norm)) +
+  stat_qq(color = "grey20") +
+  stat_qq_line(color = "grey20") +
+  xlab("Theoretical quantiles") +
+  ylab("Sample quantiles") +
+  theme_bw(base_size = 14)
+p_assump2 <- strip_plot_text_xy_only(p_assump2)
+
+p_assump3 <- ggplot(dat_model6, aes(x = Fitted_cond, y = sqrt(abs(Resid_norm)))) +
+  geom_point(alpha = 0.55, size = 2, color = "grey50") +
+  geom_smooth(method = "loess", se = FALSE, linetype = "dashed", color = "grey20") +
+  xlab(expression("Conditional fitted FWD (MN/" * m^2 * ")")) +
+  ylab("Sqrt(|normalized residuals|)") +
+  theme_bw(base_size = 14)
+p_assump3 <- strip_plot_text_xy_only(p_assump3)
+
+p_assump4 <- ggplot(ranef_df, aes(sample = u0_Road)) +
+  stat_qq(color = "grey20") +
+  stat_qq_line(color = "grey20") +
+  xlab("Theoretical quantiles") +
+  ylab("Sample quantiles") +
+  theme_bw(base_size = 14)
+p_assump4 <- strip_plot_text_xy_only(p_assump4)
+
+p_assump5 <- ggplot(ranef_df, aes(x = reorder(Road_ID, u0_Road), y = u0_Road)) +
+  geom_hline(yintercept = 0, linewidth = 1, color = "grey20") +
+  geom_point(alpha = 0.8, size = 2.5, color = "grey20") +
+  coord_flip() +
+  xlab("Road_ID") +
+  ylab("Random intercept (u0)") +
+  theme_bw(base_size = 12)
+p_assump5 <- strip_plot_text_xy_only(p_assump5)
+
+print(p_assump1)
+print(p_assump2)
+print(p_assump3)
+print(p_assump4)
+print(p_assump5)
+
+# ==============================================================================
+# Step 7: Helpers (Metrics + Classification)
+# ==============================================================================
+calc_metrics <- function(y, yhat) {
+  ybar <- mean(y, na.rm = TRUE)
+  R2 <- 1 - sum((y - yhat)^2, na.rm = TRUE) / sum((y - ybar)^2, na.rm = TRUE)
+  RMSE_val <- sqrt(mean((y - yhat)^2, na.rm = TRUE))
+  RMSE_pct <- (RMSE_val / ybar) * 100
+  Bias_pct <- (mean(yhat - y, na.rm = TRUE) / ybar) * 100
+  c(R2 = R2, RMSE_pct = RMSE_pct, Bias_pct = Bias_pct)
+}
+
+classify_traffic <- function(FWD) {
+  cut(
+    FWD,
+    breaks = c(-Inf, 30, 50, 60, Inf),
+    labels = c("Winter", "Dry Summer", "Summer", "All-year"),
+    right = TRUE
+  )
+}
+
+# ==============================================================================
+# Step 8: PRIMARY Validation — NEW_ID-LOOCV (Leave-One-Road-Point-Out)
+# ==============================================================================
+newid_loocv_predict <- function(model_formula, data, point_id = "NEW_ID", group_var = "Road_ID") {
+  points <- unique(data[[point_id]])
+  preds  <- rep(NA_real_, nrow(data))
+  
+  cat("\nStarting NEW_ID-LOOCV (Leave-One-Road-Point-Out) loop...\n")
+  cat("  N points (NEW_ID):", length(points), "\n")
+  
+  for (pid in points) {
+    idx_test  <- which(data[[point_id]] == pid)
+    idx_train <- which(data[[point_id]] != pid)
+    
+    train_data <- data[idx_train, , drop = FALSE]
+    test_data  <- data[idx_test,  , drop = FALSE]
+    
+    tryCatch({
+      m_cv <- lme(
+        fixed  = model_formula,
+        random = as.formula(paste("~ 1 |", group_var)),
+        data   = train_data,
+        method = "REML"
+      )
+      preds[idx_test] <- predict(m_cv, newdata = test_data, level = 0)
+    }, error = function(e) {
+      preds[idx_test] <- NA_real_
+    })
+  }
+  preds
+}
+
+preds_newid <- newid_loocv_predict(model_formula, dat_model6, point_id = "NEW_ID", group_var = "Road_ID")
+
+results_newid <- calc_metrics(dat_model6$FWD.avg, preds_newid)
+
+obs_class_newid  <- classify_traffic(dat_model6$FWD.avg)
+pred_class_newid <- classify_traffic(preds_newid)
+
+agreement_newid <- mean(obs_class_newid == pred_class_newid, na.rm = TRUE) * 100
+conf_newid <- table(Observed = obs_class_newid, Predicted = pred_class_newid, useNA = "ifany")
+
+cat("\n================ NEW_ID-LOOCV RESULTS (POINT-LEVEL) ================\n")
+cat("Numeric metrics (NEW_ID-LOOCV):\n"); print(results_newid)
+cat("Trafficability Class Agreement (NEW_ID-LOOCV):", round(agreement_newid, 1), "%\n")
+cat("\nConfusion Matrix (NEW_ID-LOOCV):\n"); print(conf_newid)
+cat("===============================================================\n")
+
+per_newid_rmse <- dat_model6 %>%
+  mutate(pred_newid = preds_newid) %>%
+  group_by(NEW_ID) %>%
+  summarise(
+    n = n(),
+    RMSE = sqrt(mean((FWD.avg - pred_newid)^2, na.rm = TRUE)),
+    Bias = mean(pred_newid - FWD.avg, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+cat("\nPer-NEW_ID RMSE summary (NEW_ID-LOOCV):\n")
+print(summary(per_newid_rmse$RMSE))
+
+# ==============================================================================
+# Step 9: Predictive Visualizations (NEW_ID-LOOCV; x/y labels only)
+# ==============================================================================
+plot_newid <- data.frame(
+  Observed  = dat_model6$FWD.avg,
+  Predicted = preds_newid,
+  Residuals = dat_model6$FWD.avg - preds_newid,
+  Road_ID   = dat_model6$Road_ID,
+  NEW_ID    = dat_model6$NEW_ID
+)
+
+p1 <- ggplot(plot_newid, aes(x = Predicted, y = Observed)) +
+  geom_point(alpha = 0.6, size = 2.5, color = "grey20", fill = "white", shape = 21) +
+  geom_abline(intercept = 0, slope = 1, color = "grey20", linetype = "dashed", linewidth = 1) +
+  geom_smooth(method = "lm", color = "grey20", se = FALSE, linewidth = 0.8) +
+  xlab(expression("Predicted FWD (MN /" * m^2 * ")")) +
+  ylab(expression("Observed FWD (MN /" * m^2 * ")")) +
+  theme_bw(base_size = 14)
+p1 <- strip_plot_text_xy_only(p1)
+
+p2 <- ggplot(plot_newid, aes(x = Predicted, y = Residuals)) +
+  geom_hline(yintercept = 0, color = "grey20", linewidth = 1) +
+  geom_point(alpha = 0.5, size = 2, color = "grey50") +
+  geom_smooth(method = "loess", color = "grey20", se = FALSE,
+              linetype = "dashed", alpha = 0.5) +
+  xlab(expression("Predicted FWD (MN /" * m^2 * ")")) +
+  ylab(expression("Residuals (MN /" * m^2 * ")")) +
+  theme_bw(base_size = 14)
+p2 <- strip_plot_text_xy_only(p2)
+
+p3 <- ggplot(data.frame(FWD = dat_model6$FWD.avg, Class = obs_class_newid),
+             aes(x = Class, y = FWD)) +
+  geom_boxplot(outlier.alpha = 0.4, color = "grey20", fill = "white") +
+  geom_jitter(width = 0.15, alpha = 0.45, size = 2, color = "grey40") +
+  xlab("Trafficability class") +
+  ylab(expression("Observed FWD (MN /" * m^2 * ")")) +
+  theme_bw(base_size = 14)
+p3 <- strip_plot_text_xy_only(p3)
+
+class_df <- data.frame(
+  Observed_Class  = obs_class_newid,
+  Predicted_Class = pred_class_newid
+) %>% filter(!is.na(Observed_Class), !is.na(Predicted_Class))
+
+p4 <- ggplot(class_df, aes(x = Observed_Class, fill = Predicted_Class)) +
+  geom_bar(position = "fill", color = "grey20") +
+  scale_y_continuous(labels = function(x) paste0(round(x * 100), "%")) +
+  xlab("Observed class") +
+  ylab("Percent") +
+  theme_bw(base_size = 14)
+p4 <- strip_plot_text_xy_only(p4)
+
+p5 <- ggplot(per_newid_rmse, aes(x = RMSE)) +
+  geom_histogram(bins = 15, color = "black", fill = "white") +
+  xlab("Per-NEW_ID RMSE (MN/m^2)") +
+  ylab("Count") +
+  theme_bw(base_size = 14)
+p5 <- strip_plot_text_xy_only(p5)
+
+print(p1)
+print(p2)
+print(p3)
+print(p4)
+print(p5)
+
+# ==============================================================================
+# Step 10: Report Block
+# ==============================================================================
+report_block <- list(
+  N_obs   = nrow(dat_model6),
+  N_roads = nlevels(dat_model6$Road_ID),
+  N_points_NEW_ID = dplyr::n_distinct(dat_model6$NEW_ID),
+  
+  AIC_REML = AIC(m6),
+  BIC_REML = BIC(m6),
+  logLik_REML = as.numeric(logLik(m6)),
+  AIC_ML   = AIC(m6_ml),
+  BIC_ML   = BIC(m6_ml),
+  logLik_ML = as.numeric(logLik(m6_ml)),
+  
+  Var_Road  = road_var,
+  Var_Resid = res_var,
+  ICC_Road  = icc,
+  
+  Var_Fixed      = var_fixed,
+  R2_marginal    = R2_marginal,
+  R2_conditional = R2_conditional,
+  
+  NEWID_LOOCV_R2       = as.numeric(results_newid["R2"]),
+  NEWID_LOOCV_RMSE_pct = as.numeric(results_newid["RMSE_pct"]),
+  NEWID_LOOCV_Bias_pct = as.numeric(results_newid["Bias_pct"]),
+  NEWID_LOOCV_Class_Agreement_pct = agreement_newid,
+  
+  LRT_df = lrt_random$df[2],
+  LRT_LR = lrt_random$L.Ratio[2],
+  LRT_p  = lrt_random$`p-value`[2]
+)
+
+cat("\n===================== REPORT BLOCK =====================\n")
+print(lapply(report_block, function(x) if (is.numeric(x)) round(x, 4) else x))
+cat("========================================================\n")
